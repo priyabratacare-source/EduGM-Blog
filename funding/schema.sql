@@ -1,0 +1,36 @@
+-- EduGM Funding Portal. Run in Supabase SQL Editor.
+create extension if not exists pgcrypto;
+create table if not exists public.funding_admins(user_id uuid primary key references auth.users(id) on delete cascade,is_active boolean not null default true,created_at timestamptz not null default now());
+create or replace function public.is_funding_admin() returns boolean language sql stable security definer set search_path='' as $$ select exists(select 1 from public.funding_admins a where a.user_id=(select auth.uid()) and a.is_active=true); $$;
+create table if not exists public.funding_campaigns(id uuid primary key default gen_random_uuid(),name text not null check(char_length(name) between 1 and 100),description text,target_amount numeric(14,2) not null check(target_amount>0),is_active boolean not null default true,created_at timestamptz not null default now());
+create table if not exists public.funding_investors(id uuid primary key default gen_random_uuid(),full_name text not null check(char_length(full_name) between 1 and 120),email text,phone text,created_at timestamptz not null default now());
+create table if not exists public.funding_entries(id uuid primary key default gen_random_uuid(),investor_id uuid not null references public.funding_investors(id) on delete restrict,campaign_id uuid not null references public.funding_campaigns(id) on delete restrict,funding_type text not null check(funding_type in('equity','loan','donation')),amount numeric(14,2) not null check(amount>0),share_percentage numeric(7,4),investment_date date not null default current_date,payment_reference text,agreement_path text,created_at timestamptz not null default now(),constraint equity_percentage_rules check((funding_type='equity' and share_percentage is not null and share_percentage>=0 and share_percentage<=100) or (funding_type<>'equity' and share_percentage is null)));
+alter table public.funding_admins enable row level security;
+alter table public.funding_campaigns enable row level security;
+alter table public.funding_investors enable row level security;
+alter table public.funding_entries enable row level security;
+drop policy if exists "admins read own admin record" on public.funding_admins;
+create policy "admins read own admin record" on public.funding_admins for select to authenticated using(user_id=(select auth.uid()));
+drop policy if exists "admins manage campaigns" on public.funding_campaigns;
+create policy "admins manage campaigns" on public.funding_campaigns for all to authenticated using(public.is_funding_admin()) with check(public.is_funding_admin());
+drop policy if exists "admins manage investors" on public.funding_investors;
+create policy "admins manage investors" on public.funding_investors for all to authenticated using(public.is_funding_admin()) with check(public.is_funding_admin());
+drop policy if exists "admins manage funding entries" on public.funding_entries;
+create policy "admins manage funding entries" on public.funding_entries for all to authenticated using(public.is_funding_admin()) with check(public.is_funding_admin());
+create or replace view public.funding_campaign_totals with(security_invoker=true) as select c.*,coalesce(sum(e.amount),0)::numeric(14,2) as raised_total from public.funding_campaigns c left join public.funding_entries e on e.campaign_id=c.id group by c.id;
+grant select,insert,update,delete on public.funding_campaigns to authenticated;
+grant select,insert,update,delete on public.funding_investors to authenticated;
+grant select,insert,update,delete on public.funding_entries to authenticated;
+grant select on public.funding_admins to authenticated;
+grant select on public.funding_campaign_totals to authenticated;
+insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types) values('funding-agreements','funding-agreements',false,10485760,array['application/pdf']) on conflict(id) do update set public=false,file_size_limit=10485760,allowed_mime_types=array['application/pdf'];
+drop policy if exists "funding admins upload agreements" on storage.objects;
+create policy "funding admins upload agreements" on storage.objects for insert to authenticated with check(bucket_id='funding-agreements' and public.is_funding_admin());
+drop policy if exists "funding admins read agreements" on storage.objects;
+create policy "funding admins read agreements" on storage.objects for select to authenticated using(bucket_id='funding-agreements' and public.is_funding_admin());
+drop policy if exists "funding admins update agreements" on storage.objects;
+create policy "funding admins update agreements" on storage.objects for update to authenticated using(bucket_id='funding-agreements' and public.is_funding_admin()) with check(bucket_id='funding-agreements' and public.is_funding_admin());
+drop policy if exists "funding admins delete agreements" on storage.objects;
+create policy "funding admins delete agreements" on storage.objects for delete to authenticated using(bucket_id='funding-agreements' and public.is_funding_admin());
+-- After creating the admin in Supabase Auth, insert their UUID:
+-- insert into public.funding_admins(user_id) values('YOUR_AUTH_USER_UUID');
