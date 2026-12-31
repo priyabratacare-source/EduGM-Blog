@@ -1,8 +1,9 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
+// This repository is published as a GitHub Pages project site.
 export default defineConfig({
-  base: process.env.GITHUB_ACTIONS ? '/EduGM-Blog/' : '/',
+  base: '/EduGM-Blog/',
   plugins: [react()],
   server: {
     host: '0.0.0.0',
